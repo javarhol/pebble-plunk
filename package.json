@@ -1,0 +1,37 @@
+{
+  "name": "plunk",
+  "author": "javarhol",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Plunk",
+    "uuid": "fd9e7a57-d575-4fb5-9b84-95fa33968ffc",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "flint",
+      "diorite"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "capabilities": [
+      "configurable",
+      "health"
+    ],
+    "messageKeys": [
+      "Minute",
+      "Date",
+      "Steps",
+      "Goal",
+      "Dark"
+    ],
+    "resources": {
+      "media": []
+    }
+  }
+}
