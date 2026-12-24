@@ -1,8 +1,8 @@
 // Plunk: a pebble drops into still water once a minute, and the ripples
 // tell the time.
 //
-// Every pixel follows one rule: rings spread from the pebble, thin outside
-// the hour numeral and thick inside it. The pebble sits where a minute hand
+// Every pixel follows one rule: rings spread from the pebble, thin lines
+// outside the hour numeral and the reverse inside it. The pebble sits where a minute hand
 // would point and carries the minute. A white stone floats opposite with the
 // date, and its rim fills up with steps.
 
@@ -25,9 +25,7 @@ static Settings s_set = {.minute = true, .date = true, .steps = true, .dark = fa
 
 // ---------- scenes ----------------------------------------------------------
 
-// Zones between ring edges, going outward from the pebble's centre.
-enum { Z_PEBBLE, Z_CLEAR, Z_THIN, Z_THICK };  // THIN: ink outside the numeral. THICK: inside.
-#define MAX_EDGES 84
+#define MAX_EDGES 40
 
 // Everything needed to draw one moment.
 typedef struct {
@@ -36,8 +34,8 @@ typedef struct {
   char minute[3], day[4];     // empty = not shown
   bool has_stone, has_steps;
   int32_t rim;                // how far round the steps go, as an angle
-  int32_t edge[MAX_EDGES];    // squared distance, in half pixels, where each zone ends
-  uint8_t zone[MAX_EDGES];
+  // Squared distances, in half pixels: the pebble's edge, then where each ring starts.
+  int32_t edge[MAX_EDGES];
 } Scene;
 
 static Window *s_window;
@@ -58,16 +56,15 @@ static uint16_t s_t0_ms;
 // Squared distance in half pixels, from tenths of a pixel.
 static int32_t sq10(int32_t tenths) { return tenths * tenths / 25; }
 
+// Rings are 8 pixels apart, give or take half a pixel. Evenly spaced, their
+// stair-steps line up from ring to ring and look like spokes.
 static void build_edges(Scene *s, int32_t r) {
-  int n = 0;
-  s->edge[n] = sq10(r * 10);        s->zone[n++] = Z_PEBBLE;
-  s->edge[n] = sq10((r + 4) * 10);  s->zone[n++] = Z_CLEAR;
-  for (int32_t b = (r + 4) * 10; n + 3 < MAX_EDGES; b += 80) {
-    s->edge[n] = sq10(b + 16);  s->zone[n++] = Z_THIN;
-    s->edge[n] = sq10(b + 20);  s->zone[n++] = Z_CLEAR;
-    s->edge[n] = sq10(b + 80);  s->zone[n++] = Z_THICK;
+  s->edge[0] = sq10(r * 10);
+  for (int32_t n = 0; n < MAX_EDGES - 2; n++) {
+    int32_t nudge = n ? (n * 618 % 1000 - 500) / 100 : 0;
+    s->edge[n + 1] = sq10((r + 4) * 10 + n * 80 + nudge);
   }
-  s->edge[n] = INT32_MAX;  s->zone[n] = Z_CLEAR;
+  s->edge[MAX_EDGES - 1] = INT32_MAX;
 }
 
 static void build_mask(Scene *s, const char *text) {
@@ -203,15 +200,16 @@ static void draw_extras(GBitmap *fb, const Scene *s, Region r) {
 // same distance away, so stepping between edges avoids any square roots.
 typedef struct { const Scene *s; int32_t k; } Walker;
 
-static inline bool ring_ink(Walker *w, int32_t d, bool inside) {
-  while (d >= w->s->edge[w->k]) w->k++;
-  while (w->k > 0 && d < w->s->edge[w->k - 1]) w->k--;
-  switch (w->s->zone[w->k]) {
-    case Z_PEBBLE: return true;
-    case Z_THIN: return !inside;
-    case Z_THICK: return inside;
-    default: return false;
-  }
+// A line is exactly 2 pixels thick, counted along whichever axis is longer:
+// the pixel is past the ring's start, but 2 pixels closer in is not.
+static inline bool ring_ink(Walker *w, int32_t dx, int32_t dy, int32_t d, bool inside) {
+  const int32_t *edge = w->s->edge;
+  while (d >= edge[w->k]) w->k++;
+  while (w->k > 0 && d < edge[w->k - 1]) w->k--;
+  if (w->k < 2) return w->k == 0;
+  int32_t ax = abs(dx), ay = abs(dy), longer = ax > ay ? ax : ay;
+  bool line = d - (8 * longer - 16) < edge[w->k - 1];
+  return line != inside;
 }
 
 static void canvas_update(Layer *layer, GContext *ctx) {
@@ -227,23 +225,21 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   for (int32_t y = 0; y < H; y++) {
     uint8_t *row = gbitmap_get_data_row_info(fb, y).data;
     int32_t by = 2 * (y - b->pebble.y) + 1, ay = 2 * (y - a->pebble.y) + 1;
-    by *= by;
-    ay *= ay;
     for (int32_t i = 0; i < ROW; i++) {
       uint8_t mb = b->mask[y * ROW + i], ma = a->mask[y * ROW + i], out = 0;
       for (int32_t k = 0; k < 8; k++) {
         int32_t x = i * 8 + k, bx = 2 * (x - b->pebble.x) + 1;
-        int32_t d = bx * bx + by;
+        int32_t d = bx * bx + by * by;
         bool ink;
         if (!moving || d < f_in) {
-          ink = ring_ink(&wb, d, mb >> k & 1);
+          ink = ring_ink(&wb, bx, by, d, mb >> k & 1);
         } else if (d < f_crest) {
           ink = true;
         } else if (d < f_out || !s_has_old) {
           ink = false;
         } else {
           int32_t ax = 2 * (x - a->pebble.x) + 1;
-          ink = ring_ink(&wa, ax * ax + ay, ma >> k & 1);
+          ink = ring_ink(&wa, ax, ay, ax * ax + ay * ay, ma >> k & 1);
         }
         if (ink) out |= 1 << k;
       }
